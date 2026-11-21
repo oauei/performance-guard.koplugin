@@ -6,16 +6,22 @@ local logger = require("logger")
 local time = require("ui/time")
 
 local function to_seconds(fts)
-    if type(fts) ~= "number" then return 0 end
-    if time and time.to_s then return time.to_s(fts) end
-    if fts > 100000 then return fts / 1000000 end
-    return fts
+    if fts == nil then return 0 end
+    if time and time.to_s then
+        local ok, s = pcall(time.to_s, fts)
+        if ok and type(s) == "number" then return s end
+    end
+    local n = tonumber(fts)
+    if not n then return 0 end
+    if n > 100000 then return n / 1000000 end
+    return n
 end
 
 local function to_fts(sec)
-    if type(sec) ~= "number" then return 0 end
-    if time and time.s then return time.s(sec) end
-    return sec * 1000000
+    local n = tonumber(sec)
+    if not n then return 0 end
+    if time and time.s then return time.s(n) end
+    return n * 1000000
 end
 
 local InputGuard = {
@@ -36,7 +42,7 @@ local InputGuard = {
 }
 
 local function isHighLevelGesture(event)
-    if not event or not event.name then return false end
+    if type(event) ~= "table" or not event.name then return false end
     local name = event.name
     return name == "Tap" or name == "Swipe" or name == "MultiSwipe"
 end
@@ -91,7 +97,7 @@ function InputGuard.init(plugin_instance)
         InputGuard.orig_sendEvent = UIManager.sendEvent
 
         UIManager.sendEvent = function(self_ui, event)
-            if not InputGuard.enabled or not event then
+            if not InputGuard.enabled or type(event) ~= "table" then
                 return InputGuard.orig_sendEvent(self_ui, event)
             end
 
@@ -106,19 +112,23 @@ function InputGuard.init(plugin_instance)
             local now = time.now()
 
             -- 1. Check post-focus window (e.g. after clicking 'Wait' on Android ANR dialog)
-            if now < InputGuard.ignore_gestures_until then
-                if is_any then
-                    logger.info("[PerformanceGuard] Discarded stale gesture during post-focus ANR recovery window: " .. tostring(event.name))
-                    return true -- Consumed
+            if InputGuard.ignore_gestures_until ~= 0 then
+                if now < InputGuard.ignore_gestures_until then
+                    if is_any then
+                        logger.info("[PerformanceGuard] Discarded stale gesture during post-focus ANR recovery window: " .. tostring(event.name))
+                        return true -- Consumed
+                    end
+                else
+                    InputGuard.ignore_gestures_until = 0
                 end
             end
 
             -- 2. Check stall recovery window: suppress rapid duplicate flurry gestures
-            -- Normal human taps are dispatched immediately with 0ms delay.
-            -- Only high-level gestures (Tap/Swipe) arriving within flurry_interval_s of each
-            -- other during a post-stall recovery window are suppressed.
+            if InputGuard.stall_recovery_until ~= 0 and not (now < InputGuard.stall_recovery_until) then
+                InputGuard.stall_recovery_until = 0
+            end
             if is_high then
-                if now < InputGuard.stall_recovery_until then
+                if InputGuard.stall_recovery_until ~= 0 and now < InputGuard.stall_recovery_until then
                     local time_since_last_tap = to_seconds(now - InputGuard.last_dispatched_tap_time)
                     if time_since_last_tap < InputGuard.flurry_interval_s then
                         logger.info(string.format("[PerformanceGuard] Suppressed rapid duplicate flurry '%s' (%.3fs since last tap) during stall recovery",
@@ -140,15 +150,20 @@ function InputGuard.init(plugin_instance)
 end
 
 function InputGuard.onFocusChanged(has_focus)
+    if not InputGuard.enabled then return end
     if has_focus then
         local now = time.now()
         InputGuard.ignore_gestures_until = now + to_fts(InputGuard.post_focus_window_s)
         InputGuard.last_heartbeat = now -- Reset heartbeat so window focus regain doesn't trigger false stall
+        if not InputGuard.watchdog_timer then
+            InputGuard.scheduleWatchdog()
+        end
         logger.info("[PerformanceGuard] Window focus regained: ignoring stale buffered inputs for 500ms to break ANR loop")
     end
 end
 
 function InputGuard.onResume()
+    if not InputGuard.enabled then return end
     local now = time.now()
     InputGuard.ignore_gestures_until = now + to_fts(InputGuard.post_focus_window_s)
     InputGuard.last_heartbeat = now -- Reset heartbeat so resume from standby doesn't trigger false stall
@@ -162,6 +177,7 @@ function InputGuard.onSuspend()
         InputGuard.watchdog_timer = nil
     end
     InputGuard.stall_recovery_until = 0
+    InputGuard.ignore_gestures_until = 0
     logger.info("[PerformanceGuard] Suspended input guard watchdog for device standby")
 end
 
@@ -171,6 +187,7 @@ function InputGuard.onPause()
         InputGuard.watchdog_timer = nil
     end
     InputGuard.stall_recovery_until = 0
+    InputGuard.ignore_gestures_until = 0
     logger.info("[PerformanceGuard] Paused input guard watchdog")
 end
 
@@ -182,6 +199,8 @@ end
 
 function InputGuard.disable()
     InputGuard.enabled = false
+    InputGuard.stall_recovery_until = 0
+    InputGuard.ignore_gestures_until = 0
     if InputGuard.watchdog_timer then
         UIManager:unschedule(InputGuard.watchdog_timer)
         InputGuard.watchdog_timer = nil

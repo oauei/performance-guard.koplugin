@@ -69,6 +69,10 @@ function PerformanceGuard:onPause()
 end
 
 function PerformanceGuard:runMigration()
+    if SdrRedirect._migrating then
+        UIManager:show(Notification:new{ text = _("Metadata migration is already in progress.") })
+        return
+    end
     local confirm = ConfirmBox:new{
         text = _("Scan external MicroSD storage and migrate all book .sdr metadata folders to fast internal storage?\n\nThis completely eliminates MicroSD write stalls during page turns and prevents metadata corruption."),
         ok_text = _("Migrate Now"),
@@ -81,21 +85,24 @@ function PerformanceGuard:runMigration()
 
             local progress_cb = function(idx, total, migrated)
                 if notif and notif.setText then
-                    notif:setText(string.format(_("Migrating metadata: %d / %d folders..."), idx, total))
-                    UIManager:setDirty(notif, "ui")
+                    pcall(notif.setText, notif, string.format(_("Migrating metadata: %d / %d folders..."), idx, total))
+                    pcall(UIManager.setDirty, UIManager, notif, "ui")
                 end
             end
 
             local on_complete = function(res)
-                if notif then UIManager:close(notif) end
+                if notif then pcall(UIManager.close, UIManager, notif) end
                 if res.total == 0 then
                     UIManager:show(InfoMessage:new{
                         text = _("No .sdr metadata folders found on external MicroSD storage.\n\nAll books are already using internal storage or have no cached metadata."),
                     })
                 else
+                    local heading = (res.failed and res.failed > 0)
+                        and _("Migration Finished With Errors")
+                        or _("Migration Complete!")
                     UIManager:show(InfoMessage:new{
-                        text = string.format(_("Migration Complete!\n\nSuccessfully migrated %d of %d metadata folders (%d files) to fast internal storage.\nFailed: %d"),
-                            res.migrated, res.total, res.files, res.failed),
+                        text = string.format(_("%s\n\nSuccessfully migrated %d of %d metadata folders (%d files) to fast internal storage.\nFailed: %d"),
+                            heading, res.migrated, res.total, res.files, res.failed),
                     })
                 end
             end
@@ -166,11 +173,6 @@ function PerformanceGuard:addToMainMenu(menu_items)
                     callback = function()
                         self:runMigration()
                     end,
-                },
-                {
-                    text = _("Hardware: SanDisk A2 (Optimal IOPS)"),
-                    help_text = _("Your MicroSD card supports Application Performance Class A2 (4000 read IOPS / 2000 write IOPS)."),
-                    enabled_func = function() return false end,
                 },
             }
         end,
