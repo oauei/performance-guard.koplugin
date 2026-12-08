@@ -47,12 +47,6 @@ local function isHighLevelGesture(event)
     return name == "Tap" or name == "Swipe" or name == "MultiSwipe"
 end
 
-local function isAnyGesture(event)
-    if not event or not event.name then return false end
-    local name = event.name
-    return name == "Tap" or name == "Swipe" or name == "MultiSwipe" or name == "Touch"
-end
-
 function InputGuard.scheduleWatchdog()
     if not InputGuard.enabled then return end
     if InputGuard.watchdog_timer then
@@ -124,7 +118,7 @@ function InputGuard.init(plugin_instance)
             end
 
             -- 2. Check stall recovery window: suppress rapid duplicate flurry gestures
-            if InputGuard.stall_recovery_until ~= 0 and not (now < InputGuard.stall_recovery_until) then
+            if InputGuard.stall_recovery_until ~= 0 and now >= InputGuard.stall_recovery_until then
                 InputGuard.stall_recovery_until = 0
             end
             if is_high then

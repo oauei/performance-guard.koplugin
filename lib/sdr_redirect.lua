@@ -98,7 +98,7 @@ function SdrRedirect.getRedirectedPath(doc_path)
     return getRedirectedSdrDir(doc_path)
 end
 
-function SdrRedirect.init(plugin_instance)
+function SdrRedirect.init(_plugin_instance)
     if SdrRedirect.initialized then return end
 
     local ok_ds, DocSettings = pcall(require, "docsettings")

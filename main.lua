@@ -83,7 +83,7 @@ function PerformanceGuard:runMigration()
             }
             UIManager:show(notif)
 
-            local progress_cb = function(idx, total, migrated)
+            local progress_cb = function(idx, total, _migrated)
                 if notif and notif.setText then
                     pcall(notif.setText, notif, string.format(_("Migrating metadata: %d / %d folders..."), idx, total))
                     pcall(UIManager.setDirty, UIManager, notif, "ui")
