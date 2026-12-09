@@ -32,8 +32,10 @@ local InputGuard = {
     post_focus_window_s = 0.5,  -- 500ms after focus regain to drop stale gestures (ANR loop breaker)
     flurry_interval_s = 0.15,   -- 150ms minimum interval between duplicate taps during stall recovery
     watchdog_interval_s = 0.25, -- 250ms event-loop watchdog heartbeat
+    idle_timeout_s = 10,        -- Pause 4Hz watchdog after 10s without touch/gesture activity
 
     last_heartbeat = 0,
+    last_activity_time = 0,
     stall_recovery_until = 0,
     ignore_gestures_until = 0,
     last_dispatched_tap_time = 0,
@@ -54,7 +56,11 @@ function InputGuard.scheduleWatchdog()
         InputGuard.watchdog_timer = nil
     end
 
-    InputGuard.last_heartbeat = time.now()
+    local start_now = time.now()
+    InputGuard.last_heartbeat = start_now
+    if InputGuard.last_activity_time == 0 then
+        InputGuard.last_activity_time = start_now
+    end
 
     local function heartbeatTick()
         InputGuard.watchdog_timer = nil
@@ -62,8 +68,14 @@ function InputGuard.scheduleWatchdog()
 
         local now = time.now()
         local elapsed = to_seconds(now - InputGuard.last_heartbeat)
+        local idle_for = to_seconds(now - InputGuard.last_activity_time)
 
-        -- If elapsed time significantly exceeds the 250ms scheduled interval,
+        -- Pause watchdog while user is idle reading (avoids 4Hz wakeups and Android timer-coalescing false stalls)
+        if idle_for > InputGuard.idle_timeout_s then
+            return
+        end
+
+        -- If elapsed time significantly exceeds the 250ms scheduled interval during active use,
         -- the main event loop was blocked by heavy processing / GC / I/O.
         if elapsed > InputGuard.stall_threshold_s then
             logger.warn(string.format("[PerformanceGuard] UI thread stall detected: %.2fs (threshold: %.2fs)",
@@ -104,6 +116,13 @@ function InputGuard.init(plugin_instance)
             end
 
             local now = time.now()
+
+            if is_any then
+                InputGuard.last_activity_time = now
+                if not InputGuard.watchdog_timer then
+                    InputGuard.scheduleWatchdog()
+                end
+            end
 
             -- 1. Check post-focus window (e.g. after clicking 'Wait' on Android ANR dialog)
             if InputGuard.ignore_gestures_until ~= 0 then
@@ -149,6 +168,7 @@ function InputGuard.onFocusChanged(has_focus)
         local now = time.now()
         InputGuard.ignore_gestures_until = now + to_fts(InputGuard.post_focus_window_s)
         InputGuard.last_heartbeat = now -- Reset heartbeat so window focus regain doesn't trigger false stall
+        InputGuard.last_activity_time = now
         if not InputGuard.watchdog_timer then
             InputGuard.scheduleWatchdog()
         end
@@ -161,6 +181,7 @@ function InputGuard.onResume()
     local now = time.now()
     InputGuard.ignore_gestures_until = now + to_fts(InputGuard.post_focus_window_s)
     InputGuard.last_heartbeat = now -- Reset heartbeat so resume from standby doesn't trigger false stall
+    InputGuard.last_activity_time = now
     InputGuard.scheduleWatchdog()
     logger.info("[PerformanceGuard] Application resumed: refreshed input guard watchdog")
 end
